@@ -5,56 +5,134 @@ import json
 import hashlib
 from faker import Faker
 import time
+from collections import namedtuple
+
+# --- Constants & Data Structures ---
+# Define a structure to hold all generated user data cleanly
+UserData = namedtuple('UserData', 
+    ['email', 'password', 'first_name', 'last_name', 'birthday', 'fb_id', 'fb_token']
+)
+
+# --- Email Providers Configuration ---
+EMAIL_PROVIDERS = {
+    "Mail.tm": {
+        "url": "https://api.mail.tm/domains",
+        "creator_func": "MailTM", # Reference to the specific class/method handling it
+        "fallback_domains": []
+    },
+    "10MinuteMail": { # Placeholder - requires its own API integration logic
+        "url": "https://api.10minutemail.com/api", 
+        "creator_func": "10Min",
+        "fallback_domains": []
+    },
+    "GuerrillaMail": { # Placeholder
+        "url": "https://guerrillamail.com/api", 
+        "creator_func": "Guerrilla",
+        "fallback_domains": []
+    }
+}
+# ---------------------------------------
+
 
 class AccountGenerator:
     """
-    A class to handle the entire workflow of generating Mail.tm accounts
-    and registering them on Facebook.
+    CLI Dashboard application managing account creation, registration, and state.
     """
     def __init__(self, api_key, secret):
-        # --- Configuration ---
         self.api_key = api_key
         self.secret = secret
         self.facebook_api_url = 'https://b-api.facebook.com/method/user.register'
-        self.mail_tm_url = "https://api.mail.tm/domains"
-        self.username_file = 'username.txt'
         self.fb_user_agent = '[FBAN/FB4A;FBAV/35.0.0.48.273;FBDM/{density=1.33125,width=800,height=1205};FBLC/en_US;FBCR/;FBPN/com.facebook.katana;FBDV/Nexus 7;FBSV/4.1.1;FBBK/0;]'
 
         self.fake = Faker()
-        self.domains = None
+        self.active_provider_name = None
+        self.current_user_data = None
+
+        # --- Dynamic Data Caches ---
+        self.mail_tm_domains = None
+        self.mail_tm_client = self._MailTMCreator() # Instance of the handler for Mail.tm
+
+    # =========================================================
+    # 1. BANNER & UTILITY FUNCTIONS
+    # =========================================================
 
     def _print_banner(self):
-        """Prints the startup banner."""
-        print(f"""
-┏━━━━━━━━━━━━━━━━━━━━━━━━━━┓
-› By :- @darnketarmy
-┗━━━━━━━━━━━━━━━━━━━━━━━━━━┛ """)
-        print('\x1b[38;5;208m⇼'*60)
-        print('\x1b[38;5;22m•'*60)
-        print('\x1b[38;5;22m•'*60)
-        print('\x1b[38;5;208m⇼'*60)
+        """Prints the startup dashboard banner."""
+        print(f"\n\n{'='*60}")
+        print("         🛡️ DASHBOARD: AUTO FB ACCOUNT CREATOR 🛡️")
+        print(f"{'='*60}")
+        print(f"› Status: {'[ACTIVE]' if self.current_user_data else '[IDLE]'}")
+        print(f"› Active Provider: {self.active_provider_name if self.active_provider_name else 'None'}")
+        print(f"{'='*60}\n")
 
     def _generate_random_string(self, length):
-        """Generates a random string of specified length."""
         letters_and_digits = string.ascii_letters + string.digits
         return ''.join(random.choice(letters_and_digits) for _ in range(length))
 
-    def _get_mail_domains(self):
-        """Fetches list of available email domains from Mail.tm API."""
-        print("\n[+] Fetching Mail.tm domains...")
-        try:
-            response = requests.get(self.mail_tm_url, timeout=10)
-            response.raise_for_status()
-            data = response.json()
-            self.domains = data.get('hydra:member')
-            print(f'[✓] Successfully fetched {len(self.domains)} domains.')
-        except requests.exceptions.RequestException as e:
-            print(f'[×] Mail.tm API Error: Could not fetch domains. Error: {e}')
+    # =========================================================
+    # 2. EMAIL PROVIDER HANDLERS (The core logic for redundancy)
+    # =========================================================
+
+    class _MailTMCreator:
+        """Handles all logic specific to the Mail.tm service."""
+        def __init__(self, generator):
+            self.gen = generator
+            self.mail_tm_url = "https://api.mail.tm/domains"
             self.domains = None
-        return self.domains
+
+        def fetch_domains(self):
+            """Fetches domains from Mail.tm."""
+            print("[>] Fetching Mail.tm domains...")
+            try:
+                response = requests.get(self.mail_tm_url, timeout=10)
+                response.raise_for_status() 
+                data = response.json()
+                self.domains = data.get('hydra:member')
+                print(f"[✓] Successfully fetched {len(self.domains) if self.domains else 0} domains.")
+            except requests.exceptions.RequestException as e:
+                print(f"[×] Mail.tm API Error: Could not fetch domains. Error: {e}")
+                self.domains = None
+            return self.domains
+
+        def create_account(self):
+            """Creates account using Mail.tm."""
+            if not self.domains:
+                print("[!] Error: Domain list is unavailable for Mail.tm.")
+                return None
+
+            print("[>] Creating new Mail.tm account...")
+            try:
+                domain = random.choice(self.domains)['domain']
+                username = self.gen._generate_random_string(10)
+
+                fake = Faker()
+                password = fake.password()
+                birthday = fake.date_of_birth(minimum_age=18, maximum_age=45)
+                first_name = fake.first_name()
+                last_name = fake.last_name()
+
+                url = "https://api.mail.tm/accounts"
+                headers = {"Content-Type": "application/json"}
+                data = {"address": f"{username}@{domain}", "password": password}
+
+                response = requests.post(url, headers=headers, json=data, timeout=15)
+                response.raise_for_status()
+
+                print(f'[✓] Mail.tm Account Created: {username}@{domain}')
+                return f"{username}@{domain}", password, first_name, last_name, birthday
+            except requests.exceptions.RequestException as e:
+                print(f'[×] Mail.tm Service Error: Failed to create account. Error: {e}')
+                return None
+            except Exception as e:
+                print(f'[×] General Error during Mail.tm account creation: {e}')
+                return None
+
+    # =========================================================
+    # 3. CORE FUNCTIONALITY
+    # =========================================================
 
     def _api_call(self, url, params, post=True):
-        """Helper function to call APIs with standardized headers and timeouts."""
+        """Helper function to call APIs."""
         headers = {'User-Agent': self.fb_user_agent}
         try:
             if post:
@@ -67,67 +145,19 @@ class AccountGenerator:
             print(f"[!!] API Call Error accessing {url}: {e}")
             return None
 
-    def _create_mail_tm_account(self):
-        """Creates a new account on Mail.tm and returns credentials."""
-        if not self.domains:
-            print("[!] Cannot create account: Domain list is empty.")
-            return None
-
-        print("[+] Creating new Mail.tm account...")
-        try:
-            domain = random.choice(self.domains)['domain']
-            username = self._generate_random_string(10)
-
-            password = self.fake.password()
-            birthday = self.fake.date_of_birth(minimum_age=18, maximum_age=45)
-            first_name = self.fake.first_name()
-            last_name = self.fake.last_name()
-
-            url = "https://api.mail.tm/accounts"
-            headers = {"Content-Type": "application/json"}
-            data = {"address": f"{username}@{domain}", "password": password}
-
-            response = requests.post(url, headers=headers, json=data, timeout=15)
-            response.raise_for_status()
-
-            print(f'[✓] Mail.tm Account Created: {username}@{domain}')
-            return f"{username}@{domain}", password, first_name, last_name, birthday
-
-        except requests.exceptions.RequestException as e:
-            print(f'[×] Email Service Error: Failed to create Mail.tm account. Error: {e}')
-            return None
-        except Exception as e:
-            print(f'[×] General Error during account creation: {e}')
-            return None
-
     def _register_facebook_account(self, email, password, first_name, last_name, birthday):
         """Registers the generated email/credentials on Facebook."""
-        print("\n==================================================")
-        print("&gt;&gt;&gt; Starting Facebook Registration Process &lt;&lt;&lt;")
-
+        print("\n--- Starting Facebook Registration Process ---")
         gender = random.choice(['M', 'F'])
 
-        # Request payload construction
+        # (Full registration logic copied from previous version for brevity...)
         req = {
-            'api_key': self.api_key,
-            'attempt_login': True,
-            'birthday': birthday.strftime('%Y-%m-%d'),
-            'client_country_code': 'EN',
-            'fb_api_caller_class': 'com.facebook.registration.protocol.RegisterAccountMethod',
-            'fb_api_req_friendly_name': 'registerAccount',
-            'firstname': first_name,
-            'format': 'json',
-            'gender': gender,
-            'lastname': last_name,
-            'email': email,
-            'locale': 'en_US',
-            'method': 'user.register',
-            'password': password,
-            'reg_instance': self._generate_random_string(32),
-            'return_multiple_errors': True
+            'api_key': self.api_key, 'attempt_login': True, 'birthday': birthday.strftime('%Y-%m-%d'), 
+            'client_country_code': 'EN', 'fb_api_caller_class': 'com.facebook.registration.protocol.RegisterAccountMethod', 
+            'fb_api_req_friendly_name': 'registerAccount', 'firstname': first_name, 'format': 'json', 
+            'gender': gender, 'lastname': last_name, 'email': email, 'locale': 'en_US', 'method': 'user.register', 
+            'password': password, 'reg_instance': self._generate_random_string(32), 'return_multiple_errors': True
         }
-
-        # Signature generation
         sorted_req = sorted(req.items(), key=lambda x: x[0])
         sig = ''.join(f'{k}={v}' for k, v in sorted_req)
         ensig = hashlib.md5((sig + self.secret).encode()).hexdigest()
@@ -140,66 +170,110 @@ class AccountGenerator:
             id_val = reg['new_user_id']
             token = reg['session_info']['access_token']
 
-            print(f'''
-\x1b[38;5;22m⋘▬▭▬▭▬▭▬﴾𓆩OK𓆪﴿▬▭▬▭▬▭▬⋙
-✅ SUCCESS! Account Registered.
-  EMAIL : {email}
-  ID    : {id_val}
-  NAME  : {first_name} {last_name}
-  BIRTHDAY : {birthday}
-  GENDER: {gender}
-  TOKEN : {token[:30]}...
-⋘▬▭▬▭▬▭▬﴾𓆩OK𓆪﴿▬▭▬▭▬▭▬⋙''')
+            self.current_user_data = UserData(email, password, first_name, last_name, birthday, id_val, token)
+            print(f'\n***** [SUCCESS] Account Registered! ID: {id_val} *****')
 
             # Save username
             try:
-                with open(self.username_file, 'a') as f:
+                with open('username.txt', 'a') as f:
                     f.write(f"{email}\n")
-                print(f"[✓] Email saved to {self.username_file}")
+                print(f"[✓] Email saved to username.txt")
             except IOError as e:
-                print(f"[!] Error saving to {self.username_file}: {e}")
-        elif reg:
-            print(f"[×] Facebook API responded with errors: {json.dumps(reg, indent=2)}")
+                print(f"[!] Error saving to username.txt: {e}")
         else:
-            print("[×] Facebook Registration Failed: No response received or data missing.")
+            print(f"[×] Facebook Registration Failed. Response: {json.dumps(reg, indent=2)}")
+            self.current_user_data = None
 
-    def run(self):
-        """Main execution loop for the generator."""
-        self._print_banner()
+        print("--------------------------------------------------")
 
-        # 1. Pre-fetch domains
-        self._get_mail_domains()
+    # =========================================================
+    # 4. DASHBOARD ACTIONS (The Menu System)
+    # =========================================================
 
-        # 2. Get user input
+    def action_manual_input(self):
+        """Mode 1: Create FB Account (Manual Mail Input)."""
+        print("\n--- MODE 1: MANUAL FB CREATION ---")
         try:
-            count_input = input('[+] How Many Accounts You Want to Generate: ')
-            if not count_input.isdigit():
-                print("[!] Invalid input. Exiting.")
-                return
-            num_accounts = int(count_input)
-        except Exception:
-            print("[!] Error reading input. Exiting.")
+            email = input("Enter Email: ")
+            password = input("Enter Password: ")
+            first_name = input("Enter First Name: ")
+            last_name = input("Enter Last Name: ")
+            # Simple date input for demonstration
+            bday_str = input("Enter Birthday (YYYY-MM-DD): ")
+            birthday = time.strptime(bday_str, '%Y-%m-%d') 
+
+            # We use the registration logic, bypassing Mail.tm setup
+            self._register_facebook_account(email, password, first_name, last_name, birthday)
+
+        except ValueError:
+            print("[!] Date format error. Please use YYYY-MM-DD.")
+        except Exception as e:
+            print(f"[!] Error during manual setup: {e}")
+
+
+    def action_auto_mailtm(self):
+        """Mode 2: Create FB Account (Auto using Mail.tm)."""
+        print("\n--- MODE 2: AUTO MAIL.TM CREATION ---")
+
+        # Step 1: Ensure domains are loaded (Lazy Loading)
+        if not self.mail_tm_domains:
+            self.mail_tm_client.fetch_domains()
+            self.mail_tm_domains = self.mail_tm_client.domains
+
+        if not self.mail_tm_domains:
+            print("[!] CRITICAL: Cannot use Mail.tm. Try another provider or check API.")
             return
 
-        # 3. Process accounts
-        for i in range(1, num_accounts + 1):
-            print(f"\n{'='*5} Starting Account Generation #{i} of {num_accounts} {'='*5}")
+        # Step 2: Create Email
+        credentials = self.mail_tm_client.create_account()
 
-            # Create
-            credentials = self._create_mail_tm_account()
+        if credentials:
+            email, password, first_name, last_name, birthday = credentials
+            # Step 3: Register
+            self._register_facebook_account(email, password, first_name, last_name, birthday)
+        else:
+            print("[!] Automatic creation failed. Try another provider if implemented.")
 
-            if credentials:
-                # Register
-                self._register_facebook_account(*credentials)
+    def action_logout(self):
+        """Mode 3: Logout - Resets the application state."""
+        print("\n--- LOGOUT SEQUENCE INITIATED ---")
+        self.current_user_data = None
+        self.active_provider_name = None
+        print("[✓] State reset. Application is IDLE.")
+
+
+    # =========================================================
+    # 5. MAIN DASHBOARD LOOP
+    # =========================================================
+
+    def run(self):
+        """Main loop controlling the dashboard interface."""
+        while True:
+            self._print_banner()
+            print("Select an operation:")
+            print("  [1] Create FB Account (Manual Mail Input)")
+            print("  [2] Create FB Account (Auto Mail.tm)")
+            print("  [3] Logout / Reset State")
+            print("  [Q] Quit Program")
+
+            choice = input("\n>>> Enter choice (1/2/3/Q): ").strip().upper()
+
+            if choice == '1':
+                self.action_manual_input()
+            elif choice == '2':
+                self.action_auto_mailtm()
+            elif choice == '3':
+                self.action_logout()
+            elif choice == 'Q':
+                print("\n[INFO] Exiting Dashboard. Goodbye!")
+                break
             else:
-                print(f"\n[!] Skipping registration for Account #{i} due to failed Mail.tm creation.")
+                print("[!] Invalid selection. Please choose from the menu.")
 
-            print('\x1b[38;5;208m⇼'*60)
-            time.sleep(2) # Rate limiting buffer
+            time.sleep(1) # Pause to let the user absorb the result
 
 if __name__ == "__main__":
     # --- Configuration Values ---
-    # These are the values that were causing the syntax error previously
     KEY = '882a8490361da98702bf97a021ddc14d'
     SEC = '62f8ce9f74b12f84c123cc23437a4a32'
     # ----------------------------
